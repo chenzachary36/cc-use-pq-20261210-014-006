@@ -1,5 +1,6 @@
 import { routes,slotOf } from '../trail/catalog.js';
 import { isClosed,minutes } from '../trail/availability.js';
+import { guardianshipState } from '../trail/guardians.js';
 
 export function entryReadiness(state,group) {
   const slot=slotOf(group.route,group.slot);
@@ -8,6 +9,8 @@ export function entryReadiness(state,group) {
     .reduce((sum,row) => sum+row.people,0);
   const remaining=Math.max(0,routes[group.route].limit-waiting);
   if (isClosed(state,group.route)) return { ready:false,reason:'当前关闭',remaining };
+  const care=guardianshipState(group,routes[group.route]);
+  if (care.blocked) return { ready:false,reason:care.reason,remaining,guardianship:true };
   if (timing.ended || state.minute > slot.last) return { ready:false,reason:'已过放行时间',remaining };
   if (!timing.admission) return { ready:false,reason:'等候放行时段',remaining };
   if (remaining < group.people) return { ready:false,reason:'等候现场归还',remaining };

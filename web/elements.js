@@ -10,7 +10,6 @@ export function el(tag,attrs={},...children) {
 export function button(label,type='button') {
   return el('button',{ type },label);
 }
-export const box=(name,value,attrs={}) => el('input',{ name,value,...attrs });
 export const link=(title,href) => el('a',{ href },title);
 export const panel=(...children) => el('section',{},children);
 export function label(title,control) {
@@ -51,4 +50,4 @@ export function clock(value) {
 export function status(text,error=false) {
   return el('p',{ role:error ? 'alert':'status',class:error ? 'notice':'info' },text);
 }
-export const timeInput=(minute) => box('minute',minute,{ type:'number',min:minute,max:1440,required:true,step:1 });
+export const timeInput=(minute) => el('input',{ name:'minute',value:minute,type:'number',min:minute,max:1440,required:true,step:1 });

@@ -1,5 +1,6 @@
 import { routes,slotOf } from '../trail/catalog.js';
 import { currentHold,isClosed } from '../trail/availability.js';
+import { guardianshipState } from '../trail/guardians.js';
 
 function counts(state,rows) {
   const sum=items => items.reduce((total,item) => total+item.people,0);
@@ -12,6 +13,8 @@ function counts(state,rows) {
     expired:sum(rows.filter(group => group.phase === 'held' && !currentHold(group,state.minute))),
     cancelled:sum(rows.filter(group => group.phase === 'cancelled')),late:sum(late),
     lateGroups:late.length,early:sum(returned.filter(group => group.returnReason === 'early')),
+    guardianPending:rows.reduce((count,group) =>
+      count+guardianshipState(group,routes[group.route]).pending.length,0),
   };
 }
 export function overview(state) {
@@ -28,8 +31,10 @@ export function pending(state,route) {
     && (!route || group.route === route));
   const rows=groups.map(group => {
     const end=slotOf(group.route,group.slot).end;
+    const care=guardianshipState(group,routes[group.route]);
     return { id:group.id,title:routes[group.route].title,people:group.people,admitted:group.admitted,end,
-      elapsed:state.minute-group.admitted,late:Math.max(0,state.minute-end),closed:isClosed(state,group.route) };
+      elapsed:state.minute-group.admitted,late:Math.max(0,state.minute-end),closed:isClosed(state,group.route),
+      minors:care.rows.length,guardianBlocked:care.blocked,guardianReason:care.reason };
   }).sort((a,b) => Number(b.closed)-Number(a.closed) || b.late-a.late || a.admitted-b.admitted);
   return { sequence:state.sequence,minute:state.minute,rows };
 }

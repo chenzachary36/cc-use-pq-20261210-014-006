@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { application } from '../station/server.js';
 
 const base={ action:'reserve',route:'ridge',slot:'early',people:4,youngest:20,proof:'http-visit-proof',contact:'合成核验团',confirmed:true,minute:420,sequence:0 };
+const family={ action:'reserve',route:'ridge',slot:'early',people:3,youngest:13,proof:'http-family-proof',
+  contact:'溪边之家',confirmed:true,minute:420,sequence:0,confirmedBy:'林成年',
+  members:[{ name:'林成年',age:41 },{ name:'周接替',age:33 },{ name:'林小满',age:13,guardian:'林成年' }] };
 async function setup(t) {
   const root=await mkdtemp(join(tmpdir(),'trail-http-'));
   const app=application(root);
@@ -106,4 +109,57 @@ test('HTTP 输入解析、拒绝与资源缓存合同',async t => {
   assert.equal(await bundle.text(),'export const landmark = 1;');
   const sheet=await send('/style.css');
   assert.equal(sheet.headers.get('content-type'),'text/css; charset=utf-8');
+});
+
+test('HTTP 家庭预约的监护确认、变更及旧页面交错',async t => {
+  const { send,get }=await setup(t);
+  const create=await expect(await send('/api/operate',post(family,'family-operation-one')),201);
+  assert.equal(create.id,'T0001');
+  assert.equal(create.guardianship.line,'1 位未成年团员由 林成年 负责陪同；安全告知 v1 由 林成年 确认。');
+  const proof={ headers:{ 'X-Visit-Proof':family.proof } };
+  const cold=await expect(await send('/api/visitor?id=T0001',proof),200);
+  assert.equal(cold.guardianship.required,true);
+  assert.equal(cold.guardians,'on-demand');
+  assert.equal(cold.members,undefined);
+  assert.equal(cold.guardianRows,undefined);
+  const detail=await expect(await send('/api/guardians?id=T0001&version=1',proof),200);
+  assert.match(detail.briefing,/依工作人员指引折返/);
+  assert.deepEqual(detail.adults.map(row => row.name),['林成年','周接替']);
+  assert.equal(detail.rows[0].member.name,'林小满');
+  await get('guardians?id=T0001&version=2',422,'number');
+  await expect(await send('/api/guardians?id=T0001'),403,'proof');
+  const deskEntry=await get('entry');
+  assert.equal(deskEntry.eligible[0].guardians.blocked,false);
+  assert.equal(deskEntry.eligible[0].guardians.minors,1);
+  const proposal=await expect(await send('/api/operate',post({ action:'change',id:'T0001',proof:family.proof,
+    member:'M3',to:'M2',unavailable:true,minute:430,sequence:1 },'family-operation-two')),201);
+  assert.equal(proposal.guardianship.blocked,true);
+  assert.equal((await get('entry')).eligible[0].readiness.reason,'原监护人已明确不能陪同，监护变更尚未生效');
+  await expect(await send('/api/operate',post({ action:'admit',id:'T0001',station:'entry',people:3,
+    minute:510,sequence:2,note:'照常放行' },'family-operation-three')),409,'guardian');
+  // The seat is still held: nobody else can reserve the three places.
+  const home=await get('home');
+  assert.equal(home.routes.find(row => row.id === 'ridge').slots[0].remaining,5);
+  const confirmed=await expect(await send('/api/operate',post({ action:'confirm',id:'T0001',proof:family.proof,
+    member:'M3',rev:1,version:1,confirmed:true,accepted:true,minute:520,sequence:2 },'family-operation-four')),201);
+  assert.equal(confirmed.guardianship.blocked,false);
+  assert.equal(confirmed.guardianship.line,'1 位未成年团员由 周接替 负责陪同；安全告知 v1 由 周接替 确认。');
+  const gate=await get('gate?id=T0001');
+  assert.deepEqual(gate.rows.map(row => [row.memberName,row.guardianName,row.briefingVersion,row.confirmedBy]),[
+    ['林小满','周接替',1,'周接替'],
+  ]);
+  const entered=await expect(await send('/api/operate',post({ action:'admit',id:'T0001',station:'entry',people:3,
+    minute:530,sequence:3,note:'按有效监护关系放行' },'family-operation-five')),201);
+  assert.equal(entered.guardianship.line,'1 位未成年团员由 周接替 负责陪同；安全告知 v1 由 周接替 确认。');
+  const recordView=await get('record?id=T0001');
+  assert.equal(recordView.changes[0].status,'effective');
+  assert.equal(recordView.changes[0].fromName,'林成年');
+  assert.equal(recordView.changes[0].toName,'周接替');
+  assert.equal(recordView.confirmations[0].by,'周接替');
+  assert.equal(recordView.admittedGuardians.line,entered.guardianship.line);
+  const ledger=await get('evidence?id=T0001&size=30');
+  assert.deepEqual(ledger.rows.map(row => row.action),['reserve','change','confirm','admit']);
+  assert.equal(ledger.rows[3].guardianship.line,entered.guardianship.line);
+  const stale=await send('/api/visitor?id=T0009',proof);
+  assert.equal(stale.status,404);
 });

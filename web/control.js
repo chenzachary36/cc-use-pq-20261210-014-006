@@ -1,10 +1,13 @@
-import { box,button,clock,el,form,label,link,metric,panel,pick,status,table,timeInput } from './elements.js';
+import { button,clock,el,form,label,link,metric,panel,pick,status,table,timeInput } from './elements.js';
 import { params,read,refresher,transaction } from './channel.js';
+
+const box=(name,value,attrs={}) => el('input',{ name,value,...attrs });
 
 function summary(data) {
   const total=data.totals;
   return panel(metric([['预约人次',total.booked],['有效预约',total.held],['在途',total.inside],['已归还',total.returned],
-    ['逾期未归还',total.late],['过期未入场',total.expired],['取消',total.cancelled]]),
+    ['逾期未归还',total.late],['过期未入场',total.expired],['取消',total.cancelled],
+    ['监护变更待确认',total.guardianPending ?? 0]]),
     table('步道运营核对',['步道','开放','有效预约','在途','逾期','提前折返'],
       data.routes.map(route => [route.title,route.closed ? '关闭':'开放',route.held,route.inside,route.late,route.early])));
 }

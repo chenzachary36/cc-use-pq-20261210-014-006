@@ -1,4 +1,4 @@
-import { box,button,clock,el,form,label,metric,panel,pick,status,timeInput } from './elements.js';
+import { button,clock,el,metric,panel,status } from './elements.js';
 import { params,read,refresher,transaction } from './channel.js';
 
 const credentialKey='trail-ticket';
@@ -8,10 +8,8 @@ function credential() {
     return value && typeof value.id === 'string' && typeof value.proof === 'string' ? value : null;
   } catch { return null; }
 }
-function windowLabel(slot) {
-  return clock(slot.start)+' 至 '+clock(slot.last)+' 放行 · '+slot.remaining+' 位可约';
-}
 function listCards(routes,select) {
+  const windowLabel=slot => clock(slot.start)+' 至 '+clock(slot.last)+' 放行 · '+slot.remaining+' 位可约';
   return el('div',{ class:'grid' },routes.map(route => {
     const choose=button('选择'+route.title);
     choose.addEventListener('click',() => select(route.id));
@@ -22,43 +20,25 @@ function listCards(routes,select) {
       ...route.slots.map(slot => el('p',{ class:'muted' },windowLabel(slot))),choose);
   }));
 }
-function reservePanel(data,route,send,signal) {
-  const slots=route.slots.filter(row => row.available && row.remaining);
-  if (!slots.length) return status('这个时段已不能预约，请选择另一个。',true);
-  const current=pick('slot',slots.map(row => [row.id,windowLabel(row)]));
-  const people=box('people',1,{ type:'number',min:1,max:Math.min(6,slots[0].remaining),required:true });
-  const alert=el('p',{ class:'info' },'');
-  const remaining=() => {
-    const slot=slots.find(row => row.id === current.value);
-    const limit=Math.min(6,slot.remaining);
-    people.max=limit;
-    if (Number(people.value) > limit) people.value=limit;
-    alert.textContent='本时段余位 '+slot.remaining+' 人，最晚 '+clock(slot.last)+' 放行。';
-  };
-  current.addEventListener('change',remaining);
-  remaining();
-  const rules=button('查阅完整安全告知');
-  const detail=el('div');
-  rules.addEventListener('click',async () => {
-    rules.disabled=true;
+function guardianControls(data,identity,send,signal) {
+  if (!data.guardianship?.required) return null;
+  const area=el('div',{ class:'care' });
+  const sequence={ sequence:data.sequence,minute:data.minute };
+  const open=button(data.guardianship.pending ? '办理监护变更':'查阅陪同与告知');
+  open.addEventListener('click',async() => {
+    open.disabled=true;
     try {
-      const { showNotice }=await import('./notice.js');
-      await showNotice(detail,route.id,signal);
-      rules.hidden=true;
+      const { carePanel }=await import('./care.js');
+      await carePanel(area,{ id:identity.id,proof:identity.proof,signal,send,sequence });
     } catch (error) {
-      if (!signal.aborted) detail.replaceChildren(status(error.message,true));
-    } finally { rules.disabled=false; }
+      if (!signal.aborted) area.replaceChildren(status(error.message,true));
+    } finally { open.disabled=false; }
   });
-  const confirm=box('confirmed','yes',{ type:'checkbox',required:true });
-  return panel(el('h2',{},'预约 '+route.title),el('p',{},route.briefing),rules,detail,alert,
-    form([label('时段',current),el('div',{ class:'grid' },label('团队人数',people),
-      label('最小年龄',box('youngest',route.age,{ type:'number',min:0,max:120,required:true })),
-      label('现场分钟',timeInput(data.minute))),label('团队简称',box('contact','',{ maxlength:40,required:true })),
-      label('已确认安全告知',confirm)],'确认预约',fields => send({
-      action:'reserve',route:route.id,slot:fields.slot,people:Number(fields.people),youngest:Number(fields.youngest),
-      contact:fields.contact,confirmed:fields.confirmed === 'yes',minute:Number(fields.minute),
-      sequence:data.sequence,proof:crypto.randomUUID(),
-    })));
+  const summary=el('div',{},
+    el('p',{},data.guardianship.line),
+    data.guardianship.blocked ? el('p',{ class:'notice' },data.guardianship.reason):null,
+    data.guardianship.pendingLine ? el('p',{ class:'notice' },data.guardianship.pendingLine):null);
+  return el('div',{},summary,el('div',{ class:'row' },open),area);
 }
 function ticket(data,identity,send,clear,signal) {
   const controls=[];
@@ -90,6 +70,7 @@ function ticket(data,identity,send,clear,signal) {
     metric([['人数',data.people],['最晚放行',clock(data.window.last)],['约定归还',clock(data.window.end)],
       ['实际入场',clock(data.admitted)],['实际归还',clock(data.returned)]]),
     data.closed ? el('p',{ class:'notice' },'步道暂缓开放。'+data.notice) : null,
+    guardianControls(data,identity,send,signal),
     el('div',{ class:'row' },controls,open),notice);
 }
 export async function book(root,signal) {
@@ -117,16 +98,24 @@ export async function book(root,signal) {
     } else {
       const data=await read('home',{ signal });
       if (signal.aborted || turn !== request) return;
-      function show(id) {
+      async function show(id) {
         if (sender.unsettled()) return;
         selected=id;
-        selection.replaceChildren(reservePanel(data,data.routes.find(route => route.id === id),sender.run,signal));
+        const turn=request;
+        try {
+          // The reservation form loads only after a route is chosen.
+          const { reservePanel }=await import('./reserve.js');
+          if (signal.aborted || turn !== request || selected !== id) return;
+          selection.replaceChildren(reservePanel(data,data.routes.find(route => route.id === id),sender.run,signal));
+        } catch (error) {
+          if (!signal.aborted) feedback.replaceChildren(status(error.message,true));
+        }
       }
       display.dataset.sequence=data.sequence;
       display.replaceChildren(listCards(data.routes,show));
       const usable=data.routes.find(route => route.id === selected && !route.closed);
       selection.replaceChildren();
-      if (usable) show(usable.id);
+      if (usable) await show(usable.id);
     }
   }
   async function clear() {

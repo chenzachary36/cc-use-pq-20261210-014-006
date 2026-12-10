@@ -18,7 +18,7 @@ test('日结的预约、在途、归还、过期和取消人次互相对得上',
   session.tick(671);
   const report=overview(session.state());
   assert.deepEqual(report.totals,{
-    booked:16,held:0,inside:5,returned:3,expired:2,cancelled:6,late:5,lateGroups:1,early:3,
+    booked:16,held:0,inside:5,returned:3,expired:2,cancelled:6,late:5,lateGroups:1,early:3,guardianPending:0,
   });
   assert.equal(report.routes[0].inside,5);
   assert.equal(report.routes[1].expired,2);
